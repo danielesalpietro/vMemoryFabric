@@ -426,7 +426,7 @@ L'infrastruttura del POD è gestita dal progetto POD AI/HPC/QC del repo `myhomel
 4. **Governance:** vMF è un **tenant** del POD ([#80](https://github.com/danielesalpietro/vMemoryFabric/issues/80)): finestre GPU concordate con il progetto POD, driver/kernel/Docker non si toccano.
 5. **Modello di riferimento:** resta Mixtral-8x7B.
 6. **Percorso dati cross-nodo:** host-staged; nessun acquisto di NIC (decisione dell'utente del 22/11 nel progetto POD).
-7. **PMEM della Z8:** deve ospitare l'EMH-2 di vMF. Il volume è stato recuperato il 23/11 e oggi ospita anche i pesi dei modelli del POD; il pool `emh2_pool.bin` è archiviato sulla Z620. La sessione `hpc` ha confermato che il ripristino è compatibile con i suoi piani: manca il via dell'utente (#80).
+7. **PMEM della Z8:** deve ospitare l'EMH-2 di vMF. Il volume è stato recuperato il 23/11 e oggi ospita anche i pesi dei modelli del POD; il pool `emh2_pool.bin` era stato archiviato sulla Z620 ed è stato **ripristinato il 05/12** dalla sessione `hpc` su via dell'utente, con l'impronta SHA-256 verificata (#80). Resta da decidere come dividere il volume fra vMF e i modelli del POD.
 
 ### 6.3 Tier EMH per nodo
 
@@ -448,7 +448,7 @@ Legenda: **registrata** = discende da una decisione già presa; **proposta** = d
 | #8 Dual-GPU / AER | in attesa della RTX 5080 | due GPU su due nodi; riscritta e divisa in #74 (toolchain) e #78 (AER cross-nodo) | registrata |
 | #33 / #45 CPU-offload | sulla Z8 | resta sulla Z8. La Z620 (Sandy Bridge senza AVX-512/VNNI/AMX, DDR3) è esclusa | registrata |
 | M4 RecursiveMAS | fuori perimetro | resta fuori perimetro. L'esperimento di myhomelab (#312) è stato fermato dall'utente il 05/12: nessun collegamento da fare ora | registrata |
-| #57 PMEM in produzione | tier locale | locale sulla Z8; per la Z620 diventa un **tier remoto** (caso nuovo). Da affrontare dopo #76 e dopo il ripristino del pool. La scelta NUMA del volume (myhomelab #244: DAX su NUMA 1, region0 riconvertita o NVMe) è ancora aperta: vMF può contribuire con la misura DAX NUMA 1 contro DDR4 NUMA 0 | proposta |
+| #57 PMEM in produzione | tier locale | locale sulla Z8; per la Z620 diventa un **tier remoto** (caso nuovo). Da affrontare dopo #76 (il pool è stato ripristinato il 05/12). La scelta NUMA del volume (myhomelab #244) ha ora una proposta concreta: migrare il sistema operativo su un SSD e riconvertire in fsdax la `region0` del NUMA 0 (myhomelab #331). vMF può contribuire con la misura DAX NUMA 1 contro NUMA 0 | proposta |
 | #49 strumenti di perf ciechi a NUMA | design, bassa priorità | **sale di priorità**: con PMEM su NUMA 1 e GPU su NUMA 0, le misure di #76 devono fissare l'affinità con `numactl`. Si assorbe in #76 | proposta |
 | #5 pipeline CUDA stream | rinviata da Sprint 0 | ora testabile su hardware reale; priorità invariata, dopo #76 | proposta |
 | #35 fault tolerance multinodo | futuro | il fabric esiste; resta dopo AER e si collega a #78 (cosa succede se cade la Z620 o un link) | proposta |
@@ -462,7 +462,8 @@ Legenda: **registrata** = discende da una decisione già presa; **proposta** = d
 1. **Paper:** includere o no la fase disaggregata (proposta: no, lavoro futuro).
 2. **Stockholm (#47):** prima, insieme o dopo la fase disaggregata (proposta: dopo).
 3. **#28 e #41:** confermare la chiusura.
-4. **Ripristino del pool EMH-2:** via dell'utente alla sessione `hpc` (#80).
+4. **Divisione del volume PMEM** fra vMF e i modelli del POD (proposta della sessione `hpc`: fino a 120 GB per i modelli, il resto libero per altri usi). Il pool EMH-2 è già stato ripristinato il 05/12 (#80).
+5. **Migrazione del sistema operativo della Z8 su SSD e recupero della PMEM del NUMA 0** (myhomelab #331): decisioni su disco, volume `grastorp`, uso del nuovo fsdax e finestra di fermo.
 
 ### 6.6 Ordine di lavoro
 
