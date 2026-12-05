@@ -1,5 +1,14 @@
 # Handoff — congelare la baseline M1/M2 pre-upgrade (issue #8)
 
+> ⚠️ **SUPERATO il 2026-12-05 — non eseguire.** Questo handoff chiede di congelare la baseline sul toolchain
+> "attuale e invariato" (`torch==2.5.1+cu124`, RTX 3090). Quel toolchain **non gira più su nessuna GPU del
+> pod**: la RTX 3090 è stata rimossa ed entrambe le GPU attuali (RTX PRO 4000 Blackwell sulla Z8, RTX 5060 Ti
+> sulla Z620) sono `sm_120`. Il "prima" non esiste più fisicamente.
+>
+> Decisione dell'utente (2026-12-05): **ri-baseline sul nuovo toolchain**, che diventa il riferimento
+> ufficiale — issue [#76](https://github.com/danielesalpietro/vMemoryFabric/issues/76), epic
+> [#79](https://github.com/danielesalpietro/vMemoryFabric/issues/79). Il testo sotto resta agli atti, invariato.
+
 **Per:** la sessione Claude Code con accesso diretto alla Z8 G4 bare-metal
 (quella che ha già fatto il recupero dati, la verifica torch/sm_120 e
 l'analisi di compatibilità vLLM del 31/08).

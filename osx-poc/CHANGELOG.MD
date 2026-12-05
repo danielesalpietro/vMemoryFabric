@@ -20,6 +20,17 @@ Releases are named after cities where significant project milestones were reache
 
 *Named after Berg, Stockholm, where the Sprint 5 planning conversation happened — PoC delivery + paper, two parallel tracks.*
 
+### Changed — 2026-12-05 — riallineamento al POD a due nodi (Z8 + Z620, RoCE), epic #79
+
+*Solo documentazione: nessun pin, nessun codice modificato. Issue: epic [#79](https://github.com/danielesalpietro/vMemoryFabric/issues/79), [#72](https://github.com/danielesalpietro/vMemoryFabric/issues/72) (docs), [#73](https://github.com/danielesalpietro/vMemoryFabric/issues/73) (piano).*
+
+- **Hardware di sviluppo cambiato, verificato via SSH il 2026-12-05:** non più single-host Z8 con RTX 3090, ma due nodi bare-metal — Z8 G4 (`pod-a`, RTX PRO 4000 Blackwell 24 GB, PMEM) e Z620 (`pod-b`, RTX 5060 Ti 16 GB) — collegati da 2×40 GbE RoCE v2. **Entrambe le GPU sono `sm_120`**: il toolchain attuale (`torch==2.5.1+cu124`) non gira su nessuna delle due
+- `README.md`: nuovo avviso in testa, tabella dei tier EMH per nodo, tabella dei vincoli riscritta (GPU `sm_120`, multi-GPU cross-nodo, PMEM su NUMA 1), nuova sezione "POD infrastructure", avvisi su Quickstart e runner (`berlin-3eie`), righe #8 e #41 della tabella delle limitazioni, nuova riga nella roadmap
+- `reports/sprint5_berg_plan.md`: nuovo §6 "Fase disaggregata (2 nodi)" — ruoli dei nodi, tier per nodo, decisioni sulle issue impattate, decisioni ancora aperte
+- `handoff_baseline_m1m2.md` marcato come **superato**: il "prima" che chiedeva di congelare non esiste più; sostituito dalla ri-baseline sul nuovo toolchain (#76)
+- **Infrastruttura del POD non duplicata qui:** la fonte di verità è il progetto POD AI/HPC/QC del repo `myhomelab` (#240, piano #270), che ha già misurato il fabric (38,45 Gb/s per link, 51,8 Gb/s su due link, NCCL GPU→GPU 48,8 Gb/s) ed escluso GPUDirect RDMA sulle ConnectX-3 Pro (#75 chiusa)
+- **Decisioni dell'utente registrate (2026-12-05):** Z8 head / Z620 GPU remota; ri-baseline sul nuovo toolchain; immagine vMF dedicata vLLM 0.9.x + torch 2.7 + NCCL 2.32.6 (#74; porting a vLLM 0.31 in #81); vMF tenant della governance del POD (#80); modello di riferimento Mixtral-8x7B
+
 ### Added — 2026-08-30/31 — seconda GPU (RTX 5060 Ti), analisi compatibilità vLLM/torch≥2.7, evidenze archiviate
 
 *Narrativa completa: `LOGBOOK.md`, entry 2026-08-30/31. **Nessun pin modificato** — solo verifica e analisi, come richiesto da `handoff_rtx5060ti16gb.md` §2.2.*

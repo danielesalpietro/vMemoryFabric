@@ -8,6 +8,8 @@ Developed under the internal codename **OSX** ("Operating System for Experts") �
 >
 > *Current dev snapshot: **Berg** (v0.6.0-dev) in progress since Aug 13, last synced here August 26, 2026 — previous CHANGELOG-only labels: Tekniska (v0.5.0-dev), Oskarshamn (v0.4.0-dev), Eketorp (v0.3.0-dev), Möllstorp (v0.2.0-dev), Karlshamn (v0.1.0-dev). Sprint 4 complete; Sprint 5 (PoC delivery + paper, codename **Berg**) — see [`osx-poc/reports/sprint5_berg_plan.md`](osx-poc/reports/sprint5_berg_plan.md), Gate A5 (§A5) now **4/4 closed** for the PoC-delivery track (Filone A) as of the beta tag above; the paper track (Filone B) is separate and behind schedule, see the [Project Plan Review](osx-poc/reports/ppr_20260825_sprint5_review.html). Issue #33 (DDR4 compute-offload tier), opened mid-Berg, has correctness closed and performance measured but open — see Sprint 5 below; PR [#42](https://github.com/danielesalpietro/vMemoryFabric/pull/42) merged into `develop` 2026-08-24, together with four same-day PRs: [#50](https://github.com/danielesalpietro/vMemoryFabric/pull/50) (closes #12), [#51](https://github.com/danielesalpietro/vMemoryFabric/pull/51) (fixes #48), [#52](https://github.com/danielesalpietro/vMemoryFabric/pull/52) (closes #7 / PMEM tier), [#54](https://github.com/danielesalpietro/vMemoryFabric/pull/54) (Linux host telemetry samplers).*
 >
+> *🖥️ **Dev hardware changed (verified 2026-12-05):** the single-host Z8 + RTX 3090 setup described in older sections no longer exists. Development now runs on a **two-node bare-metal POD** — Z8 G4 (RTX PRO 4000 Blackwell 24 GB, PMEM) + Z620 (RTX 5060 Ti 16 GB) — linked by 2×40 GbE RoCE v2. Both GPUs are `sm_120`, so the current `torch==2.5.1+cu124` image runs on **neither** until the toolchain upgrade lands ([#74](https://github.com/danielesalpietro/vMemoryFabric/issues/74)). Realignment of the work plan is tracked in epic [#79](https://github.com/danielesalpietro/vMemoryFabric/issues/79); see "POD infrastructure" below.*
+>
 > *Related work (sub-project **Marstrand**): how vMemoryFabric's paged memory fabric compares to Petals (P2P pipeline parallelism) and ExLlamaV2/V3/tabbyAPI (local heterogeneous multi-GPU split) — see [`osx-poc/reports/related_work_petals_exllama.md`](osx-poc/reports/related_work_petals_exllama.md), plus a concrete component-reuse assessment against this repo's actual code in [`osx-poc/reports/component_reuse_analysis.md`](osx-poc/reports/component_reuse_analysis.md) (both Italian) — tracked as issue [#32](https://github.com/danielesalpietro/vMemoryFabric/issues/32).*
 
 ---
@@ -34,32 +36,65 @@ Modern MoE models have no system layer dedicated to expert lifecycle management.
 
 **M4 (RecursiveMAS LED Bridge)** is out of scope for this PoC — deferred to a future release.
 
-### EMH tiers — dev setup
+### EMH tiers — dev setup (two-node POD, since 2026-12)
 
-| Tier   | Hardware        | Role                   |
-|--------|-----------------|------------------------|
-| EMH-1a | RTX 3090 24 GB  | Hot expert shards      |
-| EMH-1c | DDR4 256 GB     | Warm buffer            |
-| EMH-3  | NVMe / volume   | Cold storage           |
-| EMH-2  | Optane PMEM     | Tier implemented (issue #7, PR #52) on Z8 G4 bare-metal; not yet wired into the production GCSG/EAT path — see issue [#57](https://github.com/danielesalpietro/vMemoryFabric/issues/57) |
+Node roles (decided 2026-12-05, epic [#79](https://github.com/danielesalpietro/vMemoryFabric/issues/79)): **Z8 = head / memory-tier server** (GCSG/EAT + the deep tiers), **Z620 = remote GPU compute**. Not every tier exists on both nodes:
+
+| Tier   | Z8 G4 (`pod-a`, head) | Z620 (`pod-b`, GPU node) | Role |
+|--------|------------------------|---------------------------|------|
+| EMH-1a | RTX PRO 4000 Blackwell 24 GB (`sm_120`, PCIe Gen3 x16, NUMA 0) | RTX 5060 Ti 16 GB (`sm_120`, PCIe Gen3 x8) | Hot expert shards |
+| EMH-1c | DDR4 235 GB (2 sockets) | DDR3 62 GB | Warm buffer |
+| EMH-2  | Optane PMEM, fsdax 248 GB on `/mnt/pmem_emh2` — **NUMA 1** (GPU/NIC are on NUMA 0) | — (reachable only remotely over RoCE) | Tier implemented (issue #7, PR #52); not yet wired into the production GCSG/EAT path — see [#57](https://github.com/danielesalpietro/vMemoryFabric/issues/57) |
+| EMH-3  | NVMe / volume | — (no NVMe; OS on HDD) | Cold storage |
+
+The PMEM volume is shared with the POD's model weights; vMF's EMH-2 pool (`emh2_pool.bin`, 27.1 GB) was archived on 2026-11-23 and **restored on 2026-12-05**, SHA-256 verified; how the volume is split between vMF and the POD is still to be decided — see [#80](https://github.com/danielesalpietro/vMemoryFabric/issues/80). A migration that would free the NUMA 0 PMEM region for a second, GPU-aligned DAX volume is tracked in the POD project (myhomelab #331).
+
+*Previous single-host setup (until 2026-11), kept for reading older numbers: EMH-1a RTX 3090 24 GB, EMH-1c DDR4 256 GB, EMH-3 NVMe, EMH-2 Optane PMEM on the same Z8.*
 
 ---
 
 ## Dev environment constraints
 
-This repository targets a **Docker-on-Windows** development setup with a single **RTX 3090**. Several production features are intentionally disabled or stubbed:
+This repository originally targeted a **Docker-on-Windows** development setup with a single **RTX 3090**; the Z8 later moved to bare-metal Linux (2026-08-24) and, as of 2026-12, development runs on the **two-node POD** described above. The table reflects the current state; several production features are still disabled or stubbed:
 
 | Feature             | Status in dev          | Planned when            |
 |---------------------|------------------------|-------------------------|
 | Pinned CUDA memory  | ❌ not available on this Docker-on-Windows setup; ✅ auto-detected and used on real Linux (`GCSGWorker._should_pin_transfers()` via `vllm.platforms.interface.in_wsl()`) — confirmed on the Z8 G4 bare-metal host | n/a — already resolved on Linux |
 | `io_uring`          | ❌ WSL2/Docker; `AsyncNVMeIO` still uses `asyncio`+`aiofiles` even on Linux bare-metal — no real `io_uring` binding wired in yet | Linux bare-metal, code not written |
-| Optane PMEM (EMH-2) | ❌ deferred here (Docker-on-Windows has no PMEM); ✅ tier implemented on the Z8 G4 bare-metal host (issue #7, PR #52) — not yet wired into the production inference path, see issue #57 | n/a — hardware unlocked, integration open |
-| Dual GPU | ✅ hardware present on Z8 G4 bare-metal since 2026-08-30 (RTX 3090 24GB + **RTX 5060 Ti 16GB**, not the originally-expected RTX 5080); ❌ unusable as-is — `torch==2.5.1+cu124` lacks `sm_120` (Blackwell), same failure mode already seen on a RTX PRO 6000 Blackwell pod in August, confirmed on this exact card too (see issue [#8](https://github.com/danielesalpietro/vMemoryFabric/issues/8)) | `torch>=2.7`/`cu128` + compatible vLLM pin — compatibility check handed off, see `osx-poc/handoff_rtx5060ti16gb.md` |
-| AER replication     | ❌ stub (single GPU)    | Dual-GPU toolchain unblocked (above) |
+| Optane PMEM (EMH-2) | ✅ tier implemented on the Z8 (issue #7, PR #52) — not yet wired into the production inference path ([#57](https://github.com/danielesalpietro/vMemoryFabric/issues/57)); fsdax volume on NUMA 1 while GPU and NIC sit on NUMA 0 — the NUMA 0 PMEM region is in sector mode and is the Z8's **boot/system disk** (`/boot/efi`, `/`), so it can't become fsdax without moving the OS (OS-to-SSD migration proposed in myhomelab #331); vMF pool restored 2026-12-05 ([#80](https://github.com/danielesalpietro/vMemoryFabric/issues/80)) | Baseline ([#76](https://github.com/danielesalpietro/vMemoryFabric/issues/76)) |
+| GPUs (`sm_120`) | ❌ **no usable GPU with the current image**: both POD GPUs are Blackwell `sm_120` (RTX PRO 4000 on Z8, RTX 5060 Ti on Z620) and `torch==2.5.1+cu124` has no `sm_120` kernels — verified 2026-08-30 (`no kernel image is available`). The RTX 3090 is gone, so there is no fallback | Dedicated vMF image: `vllm==0.9.x` + `torch 2.7`/`cu128` + **NCCL 2.32.6** ([#74](https://github.com/danielesalpietro/vMemoryFabric/issues/74)); window `0.9.0`–`0.10.1`, see `osx-poc/reports/vllm_torch27_compat_analysis.md` |
+| Multi-GPU (cross-node) | ✅ fabric up and measured by the POD project: 2×40 GbE RoCE v2, 38.45 Gb/s per link, 51.8 Gb/s on both, ~0.8 µs; NCCL GPU→GPU 48.8 Gb/s on two links. ❌ **no GPUDirect RDMA** (ConnectX-3 Pro, inbox `mlx4`): data path is host-staged, which already reaches 98 % of a link ([#75](https://github.com/danielesalpietro/vMemoryFabric/issues/75), closed) | n/a — measured; per-shard cost for vMF in [#77](https://github.com/danielesalpietro/vMemoryFabric/issues/77) |
+| AER replication     | ❌ stub (single GPU); becomes **cross-node** (Z8 → Z620 over RoCE) | [#78](https://github.com/danielesalpietro/vMemoryFabric/issues/78), after [#74](https://github.com/danielesalpietro/vMemoryFabric/issues/74) |
 | RecursiveMAS M4     | ❌ out of PoC scope     | Future release          |
 | vLLM (M3 GCSG hooks) | ❌ excluded from base image | Sprint 3 — see `requirements-vllm.txt` |
 
 These constraints are documented in `osx-poc/configs/osx_default.yaml` and tracked in all affected source files.
+
+---
+
+## POD infrastructure
+
+The two nodes are not owned by this repository. They are run by the **POD AI/HPC/QC** project in the `myhomelab` repository (umbrella issue #240, upgrade plan #270), which is the **source of truth for the infrastructure**: network, node names, pinned versions, fabric measurements. This README only summarizes what vMemoryFabric depends on; do not duplicate those details here.
+
+```
+          GPU Fabric: 2×40 GbE ConnectX-3 Pro DAC · RoCE v2 · point-to-point, no switch
+          rail-1 10.56.1.1/30 ────────────── 10.56.1.2/30
+          rail-2 10.56.2.1/30 ────────────── 10.56.2.2/30
+┌─────────────────────────────┐            ┌─────────────────────────────┐
+│ Z8 G4 · berlin-3eie · pod-a │            │ Z620 · berlin-g8pq · pod-b  │
+│ 2× Xeon Gold 6244, 235 GB   │            │ Xeon E5-2630, 62 GB DDR3    │
+│ RTX PRO 4000 Blackwell 24GB │            │ RTX 5060 Ti 16 GB           │
+│ Optane PMEM (EMH-2)         │            │ no PMEM, no NVMe            │
+└─────────────────────────────┘            └─────────────────────────────┘
+```
+
+How vMemoryFabric uses the POD (decided 2026-12-05, issue [#80](https://github.com/danielesalpietro/vMemoryFabric/issues/80)):
+
+- **vMF is a tenant.** GPU time is requested through the POD project, which also runs other workloads on the same GPUs; benchmarks need agreed windows with both GPUs idle.
+- **Do not touch** NVIDIA drivers, kernel, Docker or the NVIDIA Container Toolkit: they are held (`apt-mark hold`) by the POD project. Drivers today: 595.84 (Z8) and 595.99.02 (Z620).
+- **RDMA device names differ per node** (`rocep21s0` on Z8, `rocep5s0` on Z620) and must be detected, not hard-coded.
+- **NCCL:** the NCCL bundled with PyTorch 2.7 (2.26.2) has no prebuilt `sm_120` kernels (8–13 min first init) and ignores the second link; force `nvidia-nccl-cu12==2.32.6`, as the POD project validated.
+- Reusable test scripts live in `myhomelab/scripts/prod/hpc/` (`test-rdma-link.sh`, `test-nccl-gpu-link.sh`, `nccl_bench.py`, `pod-vllm.sh`).
 
 ---
 
@@ -86,7 +121,9 @@ make test
 make shell
 ```
 
-`make smoke` passes 13/13 checks on the reference dev setup (RTX 3090, Docker Desktop + WSL2, NVIDIA Container Toolkit): Python/PyTorch/CUDA versions, VRAM, GPU tensor roundtrip, NVMe volume, all pinned packages importable, and `src/` importable via `PYTHONPATH`.
+> ⚠️ **On the current two-node POD the image does not run yet:** both GPUs are `sm_120` and the pinned `torch==2.5.1+cu124` has no kernels for them. Until [#74](https://github.com/danielesalpietro/vMemoryFabric/issues/74) lands, the steps below only work on non-Blackwell hardware.
+
+`make smoke` passed 13/13 checks on the previous reference dev setup (RTX 3090, Docker Desktop + WSL2, NVIDIA Container Toolkit): Python/PyTorch/CUDA versions, VRAM, GPU tensor roundtrip, NVMe volume, all pinned packages importable, and `src/` importable via `PYTHONPATH`.
 
 ---
 
@@ -100,6 +137,8 @@ make shell
 | `full-gpu-tests` | `workflow_dispatch` only (manual) | `[self-hosted, gpu]` | `docker compose build`, full test suite via the dev image, then `benchmarks/bench_eat.py` and `benchmarks/bench_tier.py` — uploaded as the `bench-eat-result` / `bench-tier-result` workflow artifacts |
 
 Tests requiring real CUDA hardware are marked `@pytest.mark.gpu` (see `TestGPUTransfer`/`TestTierManagerGPU` in `tests/test_tier.py`) and registered in `pytest.ini`, so `-m "not gpu"` excludes them deterministically instead of relying on a runtime `pytest.skip()`.
+
+> ⚠️ **Runner status (2026-12-05):** the self-hosted runner is now `berlin-3eie` (bare-metal Linux Z8, labels `self-hosted, gpu, z8`), not the old Windows `Z8-G4-RTX3090`. Its GPU is a Blackwell RTX PRO 4000, so `full-gpu-tests` is expected to fail on the current image (not re-run to confirm) until [#74](https://github.com/danielesalpietro/vMemoryFabric/issues/74) lands; the paragraph below describes the pre-POD setup.
 
 Every manual `workflow_dispatch` run of `full-gpu-tests` re-measures M1 and M2 on the actual target hardware (`Z8-G4-RTX3090`) — see the M1/M2 technical reports for the latest numbers and their evolution across runs. This machine doubles as both the dev workstation and the self-hosted runner, so GPU-dependent bugs can be iterated on locally via `docker compose run` before spending a `workflow_dispatch` cycle on the final, recorded verification.
 
@@ -185,6 +224,7 @@ vMemoryFabric/                  (repo root)
 | 3      | M3 — Expert Scheduler  | 7–8 | ✅ **Oskarshamn** (100%) — merged into `develop` 2026-08-14 (PR #9) |
 | 4      | Integration + benchmarks | 9–12 | ✅ **Tekniska** (100%) — merged into `develop` 2026-08-14 (PR #29) |
 | 5      | PoC delivery + paper   | 13–16 | 🟢 Filone A (delivery) done — [**`v0.6.0-beta.1`**](https://github.com/danielesalpietro/vMemoryFabric/releases/tag/v0.6.0-beta.1) tagged 2026-08-26, Gate A5 4/4; 🟡 Filone B (paper) behind schedule — **Berg** (RLock/#2/#23 closed; issue #33 CPU-offload tier: correctness closed, performance open, PR #42 merged 2026-08-24; PMEM tier #7 closed same day, PR #52 — not yet wired to production, #57; #12/#48 fixed; see [PPR](osx-poc/reports/ppr_20260825_sprint5_review.html)) |
+| —      | Realignment to the two-node POD (Z8 head + Z620 GPU node, RoCE) | — | 🟡 planning — epic [#79](https://github.com/danielesalpietro/vMemoryFabric/issues/79), opened 2026-12-05; blocks all GPU work until the `sm_120` toolchain lands ([#74](https://github.com/danielesalpietro/vMemoryFabric/issues/74)). Plan: `osx-poc/reports/sprint5_berg_plan.md` §6 |
 | 6      | Telemetry + observability dashboard | TBD | 🔲 pending (~10%) — **Stockholm** |
 | —      | Component reuse & upstream monitoring (Petals/ExLlamaV2/V3/tabbyAPI) | — | 🟡 research phase — **Marstrand** (issue [#32](https://github.com/danielesalpietro/vMemoryFabric/issues/32)) |
 
@@ -542,10 +582,10 @@ Findings from M1/M2 benchmarking that were deliberately left unresolved, each wi
 | [#5](https://github.com/danielesalpietro/vMemoryFabric/issues/5) | No CUDA stream pipelining in `GPUTransfer` | Deferred since Sprint 0, needs real compute to overlap with |
 | ~~[#6](https://github.com/danielesalpietro/vMemoryFabric/issues/6)~~ | No `pyproject.toml`/`ruff.toml` | **Closed 2026-08-14** — `pyproject.toml` added with a deliberate rule set (PR #11), plus a repo-wide `ruff --fix` pass; not reflected here until this pass, a Sprint 5 issue-triage gap of its own |
 | ~~[#7](https://github.com/danielesalpietro/vMemoryFabric/issues/7)~~ | PMEM (EMH-2) integration | **Closed 2026-08-24** (PR #52) — hardware unblocked by the Z8 G4 bare-metal migration (`osx-poc/LOGBOOK_NEW_Z8.md`): `/dev/pmem1` reconfigured `sector`→`fsdax` via `ndctl`, `tier/pmem.py` (`PMEMTransfer`, mmap-backed fixed-slot pool), `Tier.PMEM`, new `TierManager` hops (NVME↔PMEM, PMEM↔DDR4). Not yet wired into the production GCSG/EAT path — tracked as issue [#57](https://github.com/danielesalpietro/vMemoryFabric/issues/57) |
-| [#8](https://github.com/danielesalpietro/vMemoryFabric/issues/8) | Dual-GPU / AER | **Hardware arrived 2026-08-30** (RTX 5060 Ti 16GB alongside the RTX 3090, not the originally-expected RTX 5080) — verified on real hardware to be unusable with the current toolchain: `torch.cuda.get_arch_list()` lacks `sm_120`, a minimal CUDA op on the second device fails with the same `no kernel image is available` error already seen on a RTX PRO 6000 Blackwell pod. Blocked on a `torch>=2.7`/`cu128` bump (drags the `vllm==0.6.6.post1` pin), not on hardware anymore — compatibility check in progress, see `osx-poc/handoff_rtx5060ti16gb.md` |
+| [#8](https://github.com/danielesalpietro/vMemoryFabric/issues/8) | Dual-GPU / AER | **Updated 2026-12-05:** the dual-GPU hardware is now two nodes, not one host — RTX PRO 4000 Blackwell on the Z8 and RTX 5060 Ti on the Z620, linked by 2×40 GbE RoCE v2 (the RTX 3090 is gone). Both GPUs are `sm_120`, so the current `torch==2.5.1+cu124` image runs on neither; AER becomes cross-node and host-staged (no GPUDirect on ConnectX-3 Pro). Work split into epic [#79](https://github.com/danielesalpietro/vMemoryFabric/issues/79): toolchain [#74](https://github.com/danielesalpietro/vMemoryFabric/issues/74), cross-node AER [#78](https://github.com/danielesalpietro/vMemoryFabric/issues/78). *(History: hardware first arrived 2026-08-30 as RTX 5060 Ti alongside the RTX 3090, see `osx-poc/handoff_rtx5060ti16gb.md`.)* |
 | ~~[#12](https://github.com/danielesalpietro/vMemoryFabric/issues/12)~~ | `make lint`/`test`/`bench` fail on relative paths — container `WORKDIR` (`/workspace`) doesn't match `osx-poc/`'s relative paths | **Closed 2026-08-24** (PR #50) — `working_dir: /workspace/osx-poc` added to the `osx-dev` service in `docker-compose.yml`; no more `cd osx-poc &&` workaround needed |
 | ~~[#48](https://github.com/danielesalpietro/vMemoryFabric/issues/48)~~ | `bench_ddr4_to_vram()` guaranteed CUDA OOM on any single ≤24 GB GPU | **Closed 2026-08-24** (PR #51) — dormant since `N_SHARDS` was raised 20→100 (issue #3 fix above): each promoted shard is a fixed 256 MB slab slot (`SlabAllocator.get_buffer()`), never evicted in the benchmark loop, so 100 shards accumulate 25.6 GB of permanently-resident VRAM. Fixed with an `evict()` call after each timed sample; doesn't touch the separate `promote_live_tensor` numbers already cited for target 4 above |
-| [#41](https://github.com/danielesalpietro/vMemoryFabric/issues/41) | Self-hosted runner (`Z8-G4-RTX3090`) `D:` drive at 83% full (395/477 GB), 81 GB free | Mostly unrelated Docker images/volumes from other projects sharing the box, not vMemoryFabric's own ~49 GB volume — real risk to `full-gpu-tests`/local iteration if it fills further, not yet acted on |
+| [#41](https://github.com/danielesalpietro/vMemoryFabric/issues/41) | Self-hosted runner (`Z8-G4-RTX3090`) `D:` drive at 83% full (395/477 GB), 81 GB free | **Likely obsolete (2026-12-05):** the Windows host and its `D:` drive no longer exist. The runner is now `berlin-3eie` on bare-metal Linux; Docker data sits on `/mnt/wdc-docker` (60 % used, 378 GB free). Proposed for closure |
 | ~~[#17](https://github.com/danielesalpietro/vMemoryFabric/issues/17)~~ | `TierManager`/`EAT` (M1/M2) not in the shadow pool's actual data path — `GCSGWorker` used vLLM's `cpu_offload_gb` directly | **Resolved 2026-08-13**: all three shadow-pool paths (AWQ, Marlin, path 1) wired/exercised and verified on real hardware (Sprint 4, complete — see roadmap above), each with its own real bug found and fixed along the way. The last open gap — an MMLU quality number for Marlin specifically routed through TierManager — is now closed too: 412/570 (72.28%), matching the historical Marlin baseline exactly (`logs/sprint4_tekniska/marlin_mmlu/`). Getting there required a small fix to `eval_mmlu_gcsg.py`, which had `--wire-tier-manager` silently forcing `quantization=awq` (stale from before Marlin was wired) — added an explicit `--quantization` flag. Promotion-latency measurement done. Issue #2 (RLock contention) decided separately, not a blocker |
 | [#18](https://github.com/danielesalpietro/vMemoryFabric/issues/18) | No environment fingerprint pre-check — `OMP_NUM_THREADS`/`shm_size`/GPU model assumed, not verified | Hit for real deploying to RunPod: `OMP_NUM_THREADS=8` fixed regardless of real vCPU count, `docker-compose.yml`'s `shm_size` doesn't apply outside local `docker compose` |
 | [#33](https://github.com/danielesalpietro/vMemoryFabric/issues/33) | GCSG CPU-offload tier (DDR4-resident shadow experts): correctness proven, performance not production-ready | Opt-in, default off, zero risk to the production path. Correctness identical across GPU-only/CPU-only/mixed on real hardware (same accuracy, same `shadow_activations` count) — but the CPU per-token forward is 17-570× slower than GPU depending on host, a genuine memory-bandwidth-bound GEMV (not a config bug, confirmed by a reusable performance-test/tuning framework — `make perf-test-hardware`/`perf-tuning-report` — validated on three real hosts, then on a fourth — Z8 bare-metal — plus a real end-to-end MMLU run: ~228× slower than GPU-only on the same 36-prompt slice with the real checkpoint, `osx-poc/LOGBOOK_NEW_Z8.md`). PR [#42](https://github.com/danielesalpietro/vMemoryFabric/pull/42) merged 2026-08-24; issue stays open (performance, not correctness). Full trail: `osx-poc/LOGBOOK_ISSUE33.MD`; follow-on hardware question: [#45](https://github.com/danielesalpietro/vMemoryFabric/issues/45) |

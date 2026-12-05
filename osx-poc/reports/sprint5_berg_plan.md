@@ -396,3 +396,86 @@ paper — per questo è spostata in settimana 1 invece che in settimana 3.
    Architect (indipendente), salpietro.it, daniele@salpietro.it. Restano da
    scegliere solo categoria arXiv e licenza (B4), non bloccanti per iniziare
    a scrivere.
+
+---
+
+## 6. Fase disaggregata (2 nodi) — aggiunta del 2026-12-05
+
+*Revisione richiesta dall'epic [#79](https://github.com/danielesalpietro/vMemoryFabric/issues/79), sub-issue [#73](https://github.com/danielesalpietro/vMemoryFabric/issues/73). Le sezioni 1–5 restano agli atti così come scritte ad agosto: questa sezione non le riscrive, registra cosa cambia.*
+
+### 6.1 Perché questa sezione
+
+Tutto il piano qui sopra presuppone un **single-host** (Z8 con RTX 3090, `sm_86`). Dal novembre 2026 l'hardware di sviluppo è un **POD a due nodi bare-metal** collegati via RoCE, verificato via SSH il 2026-12-05:
+
+| | Z8 G4 — `berlin-3eie` = `pod-a` | Z620 — `berlin-g8pq` = `pod-b` |
+|---|---|---|
+| CPU / RAM | 2× Xeon Gold 6244 (32T, 2 NUMA), 235 GB DDR4 | 1× Xeon E5-2630 v1 (12T), 62 GB DDR3 |
+| GPU | RTX PRO 4000 Blackwell 24 GB, `sm_120`, Gen3 x16, NUMA 0 | RTX 5060 Ti 16 GB, `sm_120`, Gen3 x8 |
+| PMEM | fsdax 248 GB su `/mnt/pmem_emh2`, **NUMA 1** | — |
+| NVMe | sì | — (sistema su HDD) |
+
+Fabric: 2×40 GbE ConnectX-3 Pro DAC, RoCE v2, punto-punto (10.56.1.0/30 e 10.56.2.0/30). Misure del progetto POD di myhomelab (21–23/11): 38,45 Gb/s per link, 51,8 Gb/s sui due link (tetto = PCIe Gen3 x8 della ConnectX-3 Pro), ~0,8 µs; NCCL GPU→GPU 48,8 Gb/s su due link. **Niente GPUDirect RDMA** (driver inbox `mlx4`): percorso host-staged, già al 98 % di un link.
+
+L'infrastruttura del POD è gestita dal progetto POD AI/HPC/QC del repo `myhomelab` (#240, piano #270), che ne è la fonte di verità. vMF non la duplica.
+
+### 6.2 Decisioni prese (utente, 2026-12-05)
+
+1. **Ruoli dei nodi:** Z8 = head / memory-tier server (GCSG/EAT + tier profondi); Z620 = compute GPU remoto. AER diventa **cross-nodo** via RoCE.
+2. **Baseline M1/M2:** ri-baseline sul nuovo toolchain, che diventa il riferimento ufficiale ([#76](https://github.com/danielesalpietro/vMemoryFabric/issues/76)). `handoff_baseline_m1m2.md` è superato.
+3. **Toolchain:** immagine vMF dedicata con `vllm==0.9.x` + `torch 2.7`/`cu128` + NCCL 2.32.6 ([#74](https://github.com/danielesalpietro/vMemoryFabric/issues/74)). Il porting a vLLM 0.31, la versione dell'immagine comune del POD, è tracciato a parte ([#81](https://github.com/danielesalpietro/vMemoryFabric/issues/81)).
+4. **Governance:** vMF è un **tenant** del POD ([#80](https://github.com/danielesalpietro/vMemoryFabric/issues/80)): finestre GPU concordate con il progetto POD, driver/kernel/Docker non si toccano.
+5. **Modello di riferimento:** resta Mixtral-8x7B.
+6. **Percorso dati cross-nodo:** host-staged; nessun acquisto di NIC (decisione dell'utente del 22/11 nel progetto POD).
+7. **PMEM della Z8:** deve ospitare l'EMH-2 di vMF. Il volume è stato recuperato il 23/11 e oggi ospita anche i pesi dei modelli del POD; il pool `emh2_pool.bin` era stato archiviato sulla Z620 ed è stato **ripristinato il 05/12** dalla sessione `hpc` su via dell'utente, con l'impronta SHA-256 verificata (#80). Resta da decidere come dividere il volume fra vMF e i modelli del POD.
+
+### 6.3 Tier EMH per nodo
+
+| Tier | Z8 (head) | Z620 (GPU node) |
+|---|---|---|
+| EMH-1a VRAM | 24 GB | 16 GB |
+| EMH-1c DRAM | 235 GB DDR4 | 62 GB DDR3 |
+| EMH-2 PMEM | locale (NUMA 1) | solo remoto, via RoCE |
+| EMH-3 NVMe | locale | assente |
+
+Conseguenza: la Z620 non ha una gerarchia EMH completa. Tutto ciò che sta sotto la DRAM vive sulla Z8, e la Z620 lo raggiunge solo via rete.
+
+### 6.4 Issue impattate
+
+Legenda: **registrata** = discende da una decisione già presa; **proposta** = da confermare dall'utente; **aperta** = serve una decisione.
+
+| Issue | Prima | Ora | Stato |
+|---|---|---|---|
+| #8 Dual-GPU / AER | in attesa della RTX 5080 | due GPU su due nodi; riscritta e divisa in #74 (toolchain) e #78 (AER cross-nodo) | registrata |
+| #33 / #45 CPU-offload | sulla Z8 | resta sulla Z8. La Z620 (Sandy Bridge senza AVX-512/VNNI/AMX, DDR3) è esclusa | registrata |
+| M4 RecursiveMAS | fuori perimetro | resta fuori perimetro. L'esperimento di myhomelab (#312) è stato fermato dall'utente il 05/12: nessun collegamento da fare ora | registrata |
+| #57 PMEM in produzione | tier locale | locale sulla Z8; per la Z620 diventa un **tier remoto** (caso nuovo). Da affrontare dopo #76 (il pool è stato ripristinato il 05/12). La scelta NUMA del volume (myhomelab #244) ha ora una proposta concreta: migrare il sistema operativo su un SSD e riconvertire in fsdax la `region0` del NUMA 0 (myhomelab #331). vMF può contribuire con la misura DAX NUMA 1 contro NUMA 0 | proposta |
+| #49 strumenti di perf ciechi a NUMA | design, bassa priorità | **sale di priorità**: con PMEM su NUMA 1 e GPU su NUMA 0, le misure di #76 devono fissare l'affinità con `numactl`. Si assorbe in #76 | proposta |
+| #5 pipeline CUDA stream | rinviata da Sprint 0 | ora testabile su hardware reale; priorità invariata, dopo #76 | proposta |
+| #35 fault tolerance multinodo | futuro | il fabric esiste; resta dopo AER e si collega a #78 (cosa succede se cade la Z620 o un link) | proposta |
+| #28 bare-metal Z8 | da fare | **realizzata** (Ubuntu 24.04, PMEM fsdax, 2 NUMA); la base del POD è gestita da myhomelab #271/#272. Resta solo `io_uring`, codice non scritto. Proposta: chiudere, oppure restringerla a `io_uring` | proposta |
+| #41 disco D: del runner | rischio aperto | **obsoleta**: l'host Windows non esiste più; il runner è `berlin-3eie` su Linux, dati Docker su `/mnt/wdc-docker` (60 %). Proposta: chiudere | proposta |
+| #47 Sprint 6 "Stockholm" (osservabilità) | prossimo sprint | `dcgm-exporter` è già attivo su entrambi i nodi. Proposta: farla **dopo** la fase disaggregata, riusando `dcgm-exporter` | aperta |
+| Filone B (paper) | in ritardo | Proposta: la topologia disaggregata resta **fuori dal paper**, citata come lavoro futuro; il paper resta sui risultati del PoC e sull'outline v2 (GCSG come contributo, EMH come substrato), oggi sul branch non integrato `claude/vllm-elastic-expert-parallelism-29gx3k` | aperta |
+
+### 6.5 Decisioni ancora aperte
+
+1. **Paper:** includere o no la fase disaggregata (proposta: no, lavoro futuro).
+2. **Stockholm (#47):** prima, insieme o dopo la fase disaggregata (proposta: dopo).
+3. **#28 e #41:** confermare la chiusura.
+4. **Divisione del volume PMEM** fra vMF e i modelli del POD (proposta della sessione `hpc`: fino a 120 GB per i modelli, il resto libero per altri usi). Il pool EMH-2 è già stato ripristinato il 05/12 (#80).
+5. **Migrazione del sistema operativo della Z8 su SSD e recupero della PMEM del NUMA 0** (myhomelab #331): decisioni su disco, volume `grastorp`, uso del nuovo fsdax e finestra di fermo.
+
+### 6.6 Ordine di lavoro
+
+```
+#72 docs ─┐
+#73 piano ┼─ subito
+#80 POD  ─┘   (finestre GPU, pool PMEM)
+
+#74 immagine vMF ──┬──► #76 ri-baseline (+ #49) ──┐
+                   └──► #77 costo shard ──────────┴──► #78 AER cross-nodo ──► #35, #57 remoto
+
+#81 porting vLLM 0.31 ── dopo #76
+```
+
+Percorso critico: **#80 + #74 → #76 / #77 → #78**. Finché #74 non è chiusa, nessun lavoro GPU di vMF è possibile sul POD.
